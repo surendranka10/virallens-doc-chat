@@ -132,6 +132,11 @@ export function verify(raw: string, hits: Hit[]): Answer {
   if (unsupportedFigures.size) {
     warnings.push(`These figures do not appear in the cited sources: ${[...unsupportedFigures].slice(0, 6).join(', ')}. Check the sources before relying on them.`);
   }
+  // A lead-in like "Yes, there is a termination fee in the contract." restates what the cited passages
+  // say; only flag uncited sentences that no cited passage supports.
+  const citedList = [...used];
+  const reallyUncited = uncited.filter(t => !citedList.some(n => supportScore(t, numbersIn(t), hits[n - 1].text) >= 0.6));
+  uncited.length = 0; uncited.push(...reallyUncited);
   if (uncited.length) {
     warnings.push(`Not backed by a cited source, treat as unverified: "${uncited.slice(0, 2).join('" / "')}"`);
   }
@@ -139,7 +144,7 @@ export function verify(raw: string, hits: Hit[]): Answer {
   return { status: 'answered', content, citations: cited.map(n => toCitation(hits[n - 1], n)), warnings };
 }
 
-const WORD_STOP = new Set('the and for are was were with that this from you your have has had not but can will per of to in on at by an or as is it be a according source sources document'.split(' '));
+const WORD_STOP = new Set('the and for are was were with that this from you your have has had not but can will per of to in on at by an or as is it be a according source sources document yes there also however which what their they its'.split(' '));
 
 /** Share of a sentence's figures (weighted double) and content words that occur in a source text. */
 export function supportScore(sentence: string, figures: string[], source: string): number {

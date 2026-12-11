@@ -110,3 +110,9 @@ test('uncited claims are flagged as unverified', () => {
   const b = verify('East grew 6% [1]. The sources do not mention West.', [hit('East | 6%', 1)]);
   assert.deepEqual(b.warnings, []);
 });
+
+test('an uncited lead-in that restates a cited passage is not flagged', () => {
+  const src = 'If the Client terminates for convenience during the initial term, it shall pay an early termination fee equal to three months of fees.';
+  const a = verify('Yes, there is an early termination fee in the contract. The Client pays three months of fees [1].', [hit(src, 1)]);
+  assert.deepEqual(a.warnings, []);
+});

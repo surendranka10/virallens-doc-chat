@@ -5,6 +5,7 @@ const api = `http://127.0.0.1:${process.env.API_PORT ?? 4000}`;
 const maxUploadMb = Number(process.env.MAX_UPLOAD_MB ?? 25);
 
 const config: NextConfig = {
+  devIndicators: false,
   // Uploads pass through the /api rewrite; Next buffers 10 MB by default. Allow the API's limit plus form overhead.
   experimental: { proxyClientMaxBodySize: `${maxUploadMb + 1}mb` },
   // The browser only ever talks to this origin; /api is proxied to Express, so the session
