@@ -4,6 +4,8 @@ Sign up, upload your documents (PDF, DOCX, TXT, MD, CSV) and ask questions in pl
 Every answer cites the document and page it came from. If the documents don't contain the answer,
 the app says so.
 
+**Demo video (3 min):** [docs/demo.mp4](docs/demo.mp4)
+
 Built from scratch with retrieval-augmented generation (RAG). No RAG framework and no template.
 TypeScript throughout: Next.js + Tailwind frontend, Express backend.
 
