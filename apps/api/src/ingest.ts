@@ -99,10 +99,15 @@ export async function processDocument(db: DB, id: string, buf: Buffer) {
 
     const chunks = chunkPages(pages, config.chunkChars, config.chunkOverlapChars);
     // The document name and page go into the embedded text so "what does the lease say about…" finds the lease.
-    const vectors = await embed(chunks.map(c => `${doc.name}${c.page ? `, page ${c.page}` : ''}\n${c.text}`), 'document');
-
-    // Re-check: the user may have deleted the document while we were embedding.
-    if (!db.prepare('SELECT 1 FROM documents WHERE id = ?').get(id)) return;
+    const texts = chunks.map(c => `${doc.name}${c.page ? `, page ${c.page}` : ''}\n${c.text}`);
+    const vectors: Float32Array[] = [];
+    const alive = db.prepare('SELECT 1 FROM documents WHERE id = ?');
+    for (let i = 0; i < texts.length; i += 64) {
+      // The user may delete the document while it is processing: stop spending compute on it.
+      if (!alive.get(id)) return;
+      vectors.push(...await embed(texts.slice(i, i + 64), 'document'));
+    }
+    if (!alive.get(id)) return;
 
     const insChunk = db.prepare('INSERT INTO chunks (document_id, user_id, page, ord, text, embedding, embed_model) VALUES (?, ?, ?, ?, ?, ?, ?)');
     const insFts = db.prepare('INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)');

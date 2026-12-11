@@ -76,3 +76,37 @@ test('PDF layout merges a wrapped table header into one row', () => {
   ]);
   assert.deepEqual(lines, ['Leave type | Days per year | Carry forward', 'Annual leave | 18 | 10']);
 });
+
+test('a stray extra citation that does not support the sentence is dropped', () => {
+  const hits = [hit('Unused annual leave above the carry-forward limit is paid out at the basic daily rate.', 1), hit('Invoices are payable within 30 days.', 2)];
+  const a = verify('Unused annual leave above the limit is paid out at the basic daily rate [1][2].', hits);
+  assert.deepEqual(a.citations.map(c => c.n), [1]);
+});
+
+test('with look-alike tables, the figures pick the right source', () => {
+  const t = (sec: number, east: string) => `Section ${sec}\nRegion | Revenue (INR lakh) | Growth YoY\nEast | ${east} | 6%\nWest | 100.0 | 2%`;
+  const hits = [t(16, '84.3'), t(17, '423.5'), t(18, '96.4')].map(hit);
+  const a = verify('In section 17, revenue for the East region was 423.5 lakh [1][3].', hits);
+  assert.deepEqual(a.citations.map(c => c.n), [2]);
+  assert.deepEqual(a.warnings, []);
+});
+
+test('a heading starts a new chunk once the current one has content', () => {
+  const sec = (n: number) => `Section ${n}: Sales\n` + Array.from({ length: 8 }, (_, i) => `Region ${i} | Product line ${i} | ${n * 10 + i} units | INR ${n * 100 + i} lakh`).join('\n');
+  const chunks = chunkPages([{ page: 1, text: [sec(1), sec(2), sec(3)].join('\n') }], 1200, 200);
+  assert.equal(chunks.length, 3);
+  assert.ok(chunks.every((c, i) => c.text.startsWith(`Section ${i + 1}:`)));
+});
+
+test('numbers match as whole tokens', () => {
+  const hits = [hit('Units | 1765 | 2%', 1), hit('BU-17 is managed by Meera Iyer.', 2)];
+  const a = verify('BU-17 is managed by Meera Iyer [1].', hits);
+  assert.deepEqual(a.citations.map(c => c.n), [2]);
+});
+
+test('uncited claims are flagged as unverified', () => {
+  const a = verify('East grew 6% [1]. Therefore no region had negative growth.', [hit('East | 6%\nSouth | -10%', 1)]);
+  assert.match(a.warnings.join(' '), /unverified.*no region had negative growth/);
+  const b = verify('East grew 6% [1]. The sources do not mention West.', [hit('East | 6%', 1)]);
+  assert.deepEqual(b.warnings, []);
+});

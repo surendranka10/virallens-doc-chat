@@ -1,10 +1,13 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 const env = (k: string, d = '') => process.env[k] ?? d;
 
 export const config = {
   port: Number(env('API_PORT', '4000')),
-  dataDir: path.resolve(process.cwd(), env('DATA_DIR', '../../data')),
+  dataDir: path.resolve(repoRoot, env('DATA_DIR', './data')),
   cookieSecure: env('COOKIE_SECURE', 'false') === 'true',
   maxUploadBytes: Number(env('MAX_UPLOAD_MB', '25')) * 1024 * 1024,
 

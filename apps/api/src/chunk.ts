@@ -4,6 +4,13 @@ export interface Chunk { page: number | null; text: string }
 
 const isTableRow = (l: string) => (l.match(/ \| /g)?.length ?? 0) >= 1;
 
+/** Short lines that look like a heading: "9. Term and termination", "Section 17: …", "ARTICLE IV", "Schedule B". */
+export const isHeading = (l: string) => l.length <= 90 && !isTableRow(l) && !/[,;]$/.test(l) && (
+  /^(section|chapter|article|part|schedule|annex(ure)?|appendix|clause)\s+[\w.]+/i.test(l) ||
+  /^\d+(\.\d+)*\.?\s+[A-Z]/.test(l) ||
+  (/^[A-Z0-9][A-Z0-9 &/,'()-]{3,}$/.test(l) && /[A-Z]{3}/.test(l))
+);
+
 /** Split an over-long line (e.g. a paragraph in a .txt file) at sentence boundaries. */
 function splitLong(line: string, max: number): string[] {
   if (line.length <= max) return [line];
@@ -50,7 +57,12 @@ export function chunkPages(pages: Page[], size = 1200, overlap = 200): Chunk[] {
       const h = headerOf[nextIdx];
       if (h && lines[nextIdx] !== h && cur[0] !== h) { cur.unshift(h); curLen += h.length; }
     };
+    // A section break needs no overlap: the next section starts clean.
+    const flushAtHeading = () => { chunks.push({ page, text: cur.join('\n') }); cur = []; curLen = 0; };
     lines.forEach((l, i) => {
+      // Start a new chunk at a heading once the current one has some substance, so a chunk is
+      // usually one section. Mixed sections confuse the model ("BU-16 … BU-17 … BU-18" in one passage).
+      if (cur.length && isHeading(l) && curLen > size * 0.25) { flushAtHeading(); }
       if (curLen + l.length > size && cur.length) flush(i);
       cur.push(l); curLen += l.length + 1;
     });
