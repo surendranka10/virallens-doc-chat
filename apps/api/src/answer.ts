@@ -1,6 +1,7 @@
 import { chat, type ChatMessage } from './llm.js';
 import { config } from './config.js';
 import type { Hit } from './retrieve.js';
+import { neutralize } from './safety.js';
 
 export interface Citation {
   n: number; documentId: string; lineageId: string; documentName: string; version: number;
@@ -21,7 +22,7 @@ export const SYSTEM_PROMPT = `You answer questions about the user's own document
 
 Rules:
 1. Use only facts stated in the sources. No outside knowledge, no guessing, no "typically" or "usually".
-2. After every sentence that states a fact, cite its source number in square brackets, e.g. [2] or [1][3].
+2. End every sentence that states a fact with its source number in square brackets, e.g. [2] or [1][3]. Do not write "according to source"; just cite.
 3. If the sources do not contain the answer, reply with exactly: ${NOT_FOUND}
    If they answer only part of the question, answer that part and say clearly what is not covered.
 4. Copy numbers, dates, amounts, names and units exactly as written in the sources.
@@ -33,7 +34,7 @@ Rules:
 
 function sourcesBlock(hits: Hit[]) {
   return hits.map((h, i) =>
-    `<source id="${i + 1}" document="${h.documentName.replace(/"/g, "'")}"${h.page ? ` page="${h.page}"` : ''}>\n${h.text}\n</source>`
+    `<source id="${i + 1}" document="${h.documentName.replace(/"/g, "'")}"${h.page ? ` page="${h.page}"` : ''}>\n${neutralize(h.text)}\n</source>`
   ).join('\n\n');
 }
 
@@ -64,12 +65,36 @@ export function verify(raw: string, hits: Hit[]): Answer {
   let content = text.replace(new RegExp(`\\s*${NOT_FOUND}\\s*`, 'g'), ' ').trim();
   // [1, 3] -> [1][3]
   content = content.replace(/\[(\d+(?:\s*,\s*\d+)+)\]/g, (_, l: string) => l.split(',').map(n => `[${n.trim()}]`).join(''));
+  // Check each sentence against the source it cites. Small models sometimes cite the wrong number
+  // (we saw "21 days [3]" where [3] was a contract). If the sentence's figures and words are clearly in
+  // a different retrieved source, the citation is moved there; if they are in none, the user is warned.
+  const warnings: string[] = [];
+  const unsupportedFigures = new Set<string>();
   const used = new Set<number>();
-  content = content.replace(/\[(\d+)\]/g, (m, d: string) => {
-    const n = Number(d);
-    if (n >= 1 && n <= hits.length) { used.add(n); return m; }
-    return '';
-  });
+  // a '.' between digits (1.5%, clause 9.3) does not end a sentence
+  const sentences = content.match(/(?:[^.!?\n]|\.(?=\d))+(?:[.!?]+|$)(?:\s*\[\d+\])*\s*|\n+/g) ?? [content];
+  content = sentences.map(sentence => {
+    const cites = [...sentence.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1])).filter(n => n >= 1 && n <= hits.length);
+    let body = sentence.replace(/\s*\[\d+\]/g, '');
+    if (!cites.length) return sentence.replace(/\s*\[\d+\]/g, '');
+    const figures = numbersIn(body);
+    const support = (n: number) => supportScore(body, figures, hits[n - 1].text);
+    let chosen = [...new Set(cites)];
+    const best = Math.max(...chosen.map(support));
+    if (best < 0.5) {
+      const alt = hits.map((_, i) => i + 1).filter(n => !chosen.includes(n)).sort((a, b) => support(b) - support(a))[0];
+      if (alt && support(alt) >= 0.6 && support(alt) - best >= 0.3) chosen = [alt];
+    }
+    const citedText = chosen.map(n => hits[n - 1].text).join('\n').replace(/,/g, '');
+    for (const f of figures) if (!citedText.includes(f)) unsupportedFigures.add(f);
+    chosen.forEach(n => used.add(n));
+    const trail = body.match(/\s*$/)?.[0] ?? '';
+    body = body.replace(/\s*$/, '');
+    const punct = body.match(/[.!?]+$/)?.[0] ?? '';
+    body = body.slice(0, body.length - punct.length);
+    return `${body} ${chosen.map(n => `[${n}]`).join('')}${punct}${trail || ' '}`;
+  }).join('').trim();
+
   if (!used.size) {
     return {
       status: 'not_found',
@@ -77,14 +102,23 @@ export function verify(raw: string, hits: Hit[]): Answer {
       citations: [], warnings: [], nearest,
     };
   }
+  if (unsupportedFigures.size) {
+    warnings.push(`These figures do not appear in the cited sources: ${[...unsupportedFigures].slice(0, 6).join(', ')}. Check the sources before relying on them.`);
+  }
   const cited = [...used].sort((a, b) => a - b);
-  const citedText = cited.map(n => hits[n - 1].text).join('\n').replace(/,/g, '');
-  const sourceNums = new Set(numbersIn(citedText));
-  const unsupported = numbersIn(content).filter(n => !sourceNums.has(n) && !citedText.includes(n));
-  const warnings = unsupported.length
-    ? [`These figures do not appear in the cited sources: ${unsupported.slice(0, 6).join(', ')}. Check the sources before relying on them.`]
-    : [];
   return { status: 'answered', content, citations: cited.map(n => toCitation(hits[n - 1], n)), warnings };
+}
+
+const WORD_STOP = new Set('the and for are was were with that this from you your have has had not but can will per of to in on at by an or as is it be a according source sources document'.split(' '));
+
+/** Share of a sentence's figures (weighted double) and content words that occur in a source text. */
+export function supportScore(sentence: string, figures: string[], source: string): number {
+  const src = source.toLowerCase().replace(/,/g, '');
+  const words = [...new Set((sentence.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter(w => !WORD_STOP.has(w)))];
+  const wordHits = words.filter(w => src.includes(w.slice(0, Math.max(4, w.length - 2)))).length;
+  const figHits = figures.filter(f => src.includes(f)).length;
+  const total = words.length + figures.length * 2;
+  return total ? (wordHits + figHits * 2) / total : 1;
 }
 
 export async function answerQuestion(question: string, hits: Hit[], history: { q: string; a: string }[]): Promise<Answer> {
